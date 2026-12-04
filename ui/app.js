@@ -1338,13 +1338,29 @@
     });
   });
 
+  let textThrottleTimer = null;
+
   function renderTextViewWindowed(sess, scrollToBottom) {
     if (sess.rxFrames.length === 0) {
       el.rxTextView.textContent = t("empty.textView");
       return;
     }
+
+    const now = performance.now();
+    const lastTs = sess._lastTextRenderTs || 0;
+    if (sess.rxFrames.length > 20 && (now - lastTs) < 33) {
+      if (!textThrottleTimer) {
+        textThrottleTimer = setTimeout(() => {
+          textThrottleTimer = null;
+          scheduleActiveRender(scrollToBottom);
+        }, 33);
+      }
+      return;
+    }
+    sess._lastTextRenderTs = now;
+
     if (sess.showTimestamp) {
-      const maxFrames = 300;
+      const maxFrames = 120;
       const startFrame = Math.max(0, sess.rxFrames.length - maxFrames);
       const lines = [];
       if (startFrame > 0) {
@@ -1352,12 +1368,17 @@
       }
       for (let i = startFrame; i < sess.rxFrames.length; i++) {
         const f = sess.rxFrames[i];
-        const slice = sess.viewBytes.slice(f.startIdx, Math.min(f.startIdx + f.length, f.startIdx + 2048));
-        lines.push(`[${f.timeStr} ${f.dir}] ${bytesToUtf8Text(slice)}`);
+        const clampedLen = Math.min(f.length, 2048);
+        if (f._cachedLine === undefined || f._cachedLen !== clampedLen) {
+          const slice = sess.viewBytes.slice(f.startIdx, f.startIdx + clampedLen);
+          f._cachedLine = `[${f.timeStr} ${f.dir}] ${bytesToUtf8Text(slice)}`;
+          f._cachedLen = clampedLen;
+        }
+        lines.push(f._cachedLine);
       }
       el.rxTextView.textContent = lines.join("\n");
     } else {
-      const maxTailBytes = 32768;
+      const maxTailBytes = 12288;
       const tail =
         sess.viewBytes.length > maxTailBytes
           ? sess.viewBytes.slice(sess.viewBytes.length - maxTailBytes)
